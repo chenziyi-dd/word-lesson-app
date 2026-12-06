@@ -119,6 +119,10 @@ pre.bk{background:#f5f7fa;border-radius:10px;padding:10px;font-size:11px;overflo
 .rw .rw-ok.on{background:#18a058;color:#fff;}
 .rw .rw-no{background:#ffece6;color:#d0402a;}
 .rw .rw-no.on{background:#e0562f;color:#fff;}
+.catbar{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;}
+.catbar button{border:1px solid #d6dcea;background:#fff;color:#5b6475;padding:6px 10px;border-radius:999px;font-size:12px;cursor:pointer;font-family:inherit;}
+.catbar button.on{background:#2f6bff;color:#fff;border-color:#2f6bff;font-weight:600;}
+.wtag{display:inline-block;background:#eef3ff;color:#2f6bff;border-radius:6px;padding:1px 6px;font-size:11px;margin-left:6px;white-space:nowrap;}
 </style>
 </head>
 <body>
@@ -679,7 +683,7 @@ function parsePasteText(txt){
   return parseWordRows(rows);
 }
 /* 词库去重入库 */
-function dedupeAddWords(incoming){
+function dedupeAddWords(incoming, cat){
   var map = {};
   data.wordBank.forEach(function(w){ if(w && w.en) map[String(w.en).toLowerCase()]=1; });
   var added=0, skipped=0;
@@ -688,10 +692,16 @@ function dedupeAddWords(incoming){
     var key = String(w.en).toLowerCase();
     if(map[key]){ skipped++; return; }
     map[key]=1;
-    data.wordBank.push({id:uid(), en:w.en, cn:w.cn||'', addedAt:nowStr()});
+    data.wordBank.push({id:uid(), en:w.en, cn:w.cn||'', addedAt:nowStr(), cat:(cat||'').trim()});
     added++;
   });
   return {added:added, skipped:skipped};
+}
+/* 词库现有分类列表（按入库顺序） */
+function bankCats(){
+  var cats=[], seen={};
+  (data.wordBank||[]).forEach(function(w){ var c=(w&&w.cat||'').trim(); if(c && !seen[c]){ seen[c]=1; cats.push(c); } });
+  return cats;
 }
 function getStudent(id){ for(var i=0;i<data.students.length;i++){ if(data.students[i].id===id) return data.students[i]; } return null; }
 function getLesson(id){ for(var i=0;i<data.lessons.length;i++){ if(data.lessons[i].id===id) return data.lessons[i]; } return null; }
@@ -848,6 +858,8 @@ function tryUnlock(){
 var view='today';
 var _lf = { studentId:'', status:'' };      /* 课程筛选 */
 var _bankQ = '';                            /* 词库搜索 */
+var _bankCat = '';                          /* 词库分类筛选 */
+var _importCat = '';                        /* 本批导入的分类名称 */
 var _reviewDate = todayStr();               /* 抗遗忘查看日期 */
 var _picker = null;                          /* 单词选择器上下文 {ctx, words} */
 var _importPending = null;                  /* 待入库单词 */
@@ -1036,21 +1048,42 @@ function viewReview(){
 }
 
 /* ---------- 视图：词库 ---------- */
+function bankWordsFiltered(){
+  var q = _bankQ.trim().toLowerCase();
+  var list = data.wordBank || [];
+  if(_bankCat) list = list.filter(function(w){ return (w.cat||'') === _bankCat; });
+  if(q) list = list.filter(function(w){ return (w.en||'').toLowerCase().indexOf(q)>=0 || (w.cn||'').indexOf(_bankQ.trim())>=0; });
+  return list;
+}
 function viewBank(){
   var q = _bankQ.trim().toLowerCase();
-  var list = data.wordBank;
-  if(q) list = data.wordBank.filter(function(w){ return (w.en||'').toLowerCase().indexOf(q)>=0 || (w.cn||'').indexOf(_bankQ.trim())>=0; });
+  var list = bankWordsFiltered();
   var h = '<div class="card"><h3>📚 单词词库 <span class="small">'+data.wordBank.length+' 词</span></h3>'
     + '<input type="text" placeholder="搜索单词 / 中文释义…" value="'+esc(_bankQ)+'" oninput="_bankQ=this.value;renderView()">'
     + '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">'
     + '<label class="btn" style="cursor:pointer">⬆ 上传Excel加单词<input type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange="importExcel(this)"></label>'
     + '<button class="btn ghost" onclick="_pasteOpen=!_pasteOpen;renderView()">📋 粘贴导入</button>'
     + '</div>'
-    + '<div class="small" style="margin-top:8px">Excel 格式：第一列「单词」，第二列「中文释义」；有表头（如“单词/中文”）也能自动识别，重复单词自动跳过</div>'
+    + '<div class="small" style="margin-top:8px">Excel 格式：第一列「单词」，第二列「中文释义」；有表头（如“单词/中文”）也能自动识别，重复单词自动跳过。分类名称默认取文件名（如「选修一.xlsx」→ 选修一），上传时可在预览里修改</div>'
     + '</div>';
+  var _cats = bankCats();
+  if(_cats.length){
+    var _unc = data.wordBank.filter(function(w){ return !((w&&w.cat||'').trim()); }).length;
+    h += '<div class="catbar">'
+      + '<button class="'+(!_bankCat?'on':'')+'" onclick="_bankCat=\'\';renderView()">全部（'+data.wordBank.length+'）</button>'
+      + _cats.map(function(c){
+          var n = data.wordBank.filter(function(w){ return (w.cat||'')===c; }).length;
+          var js = String(c).replace(/\\/g,'\\\\').replace(/'/g,"\\'");
+          return '<button class="'+(_bankCat===c?'on':'')+'" onclick="_bankCat=\''+js+'\';renderView()">'+esc(c)+'（'+n+'）</button>';
+        }).join('')
+      + (_unc ? '<button class="'+(_bankCat===':'?'on':'')+'" onclick="_bankCat=\':\';renderView()">未分类（'+_unc+'）</button>' : '')
+      + '</div>';
+  }
   if(_pasteOpen){
     h += '<div class="card"><h3>📋 粘贴导入</h3>'
       + '<textarea id="paste-txt" rows="6" placeholder="每行一个单词，格式：单词 + 空格/逗号 + 中文&#10;例如：abandon 放弃&#10;consider 考虑"></textarea>'
+      + '<label class="f">分类名称（这批单词的归属，如：选修一）</label>'
+      + '<input type="text" id="paste-cat" placeholder="如：选修一">'
       + '<div style="margin-top:10px"><button class="btn" onclick="importPaste()">解析并加入词库</button></div></div>';
   }
   if(!data.wordBank.length){
@@ -1058,7 +1091,7 @@ function viewBank(){
   }else{
     var show = list.slice(0, 300);
     h += '<div class="card"><h3>'+(q?'搜索结果':'最近单词')+' <span class="small">'+list.length+(list.length>300?'（仅显示前300）':'')+'</span></h3>'
-      + show.map(function(w){ return '<div style="display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid #eef1f6;align-items:center"><div><b>'+esc(w.en)+'</b> <span class="small">'+esc(w.cn)+'</span></div><button class="btn sm ghost" onclick="delWord(\''+w.id+'\')">删</button></div>'; }).join('')
+      + show.map(function(w){ return '<div style="display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid #eef1f6;align-items:center"><div><b>'+esc(w.en)+'</b> <span class="small">'+esc(w.cn)+'</span>'+((w.cat||(_bankCat===':'))?'<span class="wtag">'+esc(w.cat||'未分类')+'</span>':'')+'</div><button class="btn sm ghost" onclick="delWord(\''+w.id+'\')">删</button></div>'; }).join('')
       + '</div>';
   }
   return h;
@@ -1135,7 +1168,13 @@ function openBooking(){
     + '<button class="btn" onclick="saveBooking()">保存排课</button></div>');
 }
 function pickerHTML(){
-  return '<div id="pk-chips"></div>'
+  var cats=bankCats();
+  return (cats.length ? ('<label class="f">按分类筛选</label>'
+    + '<select id="pk-cat" onchange="pickerSearch(document.getElementById(\'pk-q\').value)">'
+    + '<option value="">全部分类</option>'
+    + cats.map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+'</option>'; }).join('')
+    + '</select>') : '')
+    + '<div id="pk-chips"></div>'
     + '<input type="text" id="pk-q" placeholder="搜索单词加入本节课…" oninput="pickerSearch(this.value)">'
     + '<div class="sugg" id="pk-sugg"></div>';
 }
@@ -1144,9 +1183,12 @@ function pickerSearch(q){
   var sugg = document.getElementById('pk-sugg'); if(!sugg) return;
   var picked = {};
   _picker.words.forEach(function(w){ picked[w.en.toLowerCase()]=1; });
+  var catEl=document.getElementById('pk-cat');
+  var catF=((catEl && catEl.value)||'').trim();
   var out=[], i=0;
   while(i<data.wordBank.length && out.length<12){
     var w = data.wordBank[i++];
+    if(catF && (w.cat||'')!==catF) continue;
     if(picked[String(w.en).toLowerCase()]) continue;
     if(q && (w.en||'').toLowerCase().indexOf(q)<0 && (w.cn||'').indexOf(q)<0) continue;
     out.push(w);
@@ -1318,7 +1360,11 @@ function importExcel(inp){
         return;
       }
       _importPending = parsed.words;
+      var fname = String(f.name||'').replace(/\.(xlsx|xls|csv)$/i,'').trim();
+      _importCat = fname;
       openModal('<h3>⬆ 上传预览</h3>'
+        + '<label class="f">本表分类名称（默认取文件名，可修改）</label>'
+        + '<input type="text" id="imp-cat" value="'+esc(fname)+'" placeholder="如：选修一">'
         + '<div>共识别 <b class="hl">'+parsed.words.length+'</b> 个有效单词'+(parsed.skipped?'，跳过 '+parsed.skipped+' 行（空行/重复/非单词）':'')+'</div>'
         + '<div class="small" style="margin-top:6px">（入库时还会与现有词库自动去重）</div>'
         + '<div style="margin-top:8px"><pre class="bk">'+parsed.words.slice(0,30).map(function(w){ return esc(w.en)+'  '+esc(w.cn); }).join('\n')+(parsed.words.length>30?'\n… 共'+parsed.words.length+'个':'')+'</pre></div>'
@@ -1330,13 +1376,15 @@ function importExcel(inp){
 }
 function confirmImportWords(){
   if(!_importPending) return;
-  var r = dedupeAddWords(_importPending);
-  addLog('词库', 'Excel导入：新增 '+r.added+' 词，跳过重复 '+r.skipped+' 词（词库共 '+data.wordBank.length+' 词）');
+  var catEl = document.getElementById('imp-cat');
+  var cat = ((catEl && catEl.value) || _importCat || '').trim();
+  var r = dedupeAddWords(_importPending, cat);
+  addLog('词库', '导入「'+(cat||'未分类')+'」：新增 '+r.added+' 词，跳过重复 '+r.skipped+' 词（词库共 '+data.wordBank.length+' 词）');
   saveData();
-  _importPending = null;
+  _importPending = null; _importCat = '';
   closeModal();
   renderView();
-  alert('✅ 已加入词库：新增 '+r.added+' 个单词'+(r.skipped?'，跳过重复 '+r.skipped+' 个':'')+'\n当前词库共 '+data.wordBank.length+' 词。');
+  alert('✅ 已加入词库：新增 '+r.added+' 个单词'+(r.skipped?'，跳过重复 '+r.skipped+' 个':'')+(cat?'\n分类：「'+cat+'」':'')+'\n当前词库共 '+data.wordBank.length+' 词。');
 }
 function importPaste(){
   var txt = (document.getElementById('paste-txt').value||'').trim();
@@ -1344,7 +1392,14 @@ function importPaste(){
   var parsed = parsePasteText(txt);
   if(!parsed.words.length){ alert('没有识别到有效单词'); return; }
   _importPending = parsed.words;
-  confirmImportWords();
+  var catEl = document.getElementById('paste-cat');
+  _importCat = ((catEl && catEl.value) || '').trim();
+  openModal('<h3>⬆ 粘贴导入预览</h3>'
+    + '<div>共识别 <b class="hl">'+parsed.words.length+'</b> 个有效单词（入库时还会与现有词库自动去重）</div>'
+    + '<label class="f">本批分类名称（可修改）</label>'
+    + '<input type="text" id="imp-cat" value="'+esc(_importCat)+'" placeholder="如：选修一">'
+    + '<div class="modal-foot"><button class="btn ghost" onclick="closeModal()">取消</button>'
+    + '<button class="btn" onclick="confirmImportWords()">确认加入词库</button></div>');
 }
 function delWord(id){
   var w=null;
@@ -1505,7 +1560,17 @@ function speakTest(){
 /* ---- 词库来源与取词 ---- */
 function studySources(){
   var out=[];
-  if(data.wordBank && data.wordBank.length) out.push({id:'bank', name:'我的词库（'+data.wordBank.length+' 词）'});
+  if(data.wordBank && data.wordBank.length){
+    out.push({id:'bank', name:'全部词库（'+data.wordBank.length+' 词）'});
+    var cats=[], seen={};
+    data.wordBank.forEach(function(w){ var c=(w&&w.cat||'').trim(); if(c && !seen[c]){ seen[c]=1; cats.push(c); } });
+    cats.forEach(function(c){
+      var n=data.wordBank.filter(function(w){ return (w.cat||'')===c; }).length;
+      out.push({id:'cat:'+c, name:'📕 '+c+'（'+n+' 词）'});
+    });
+    var unc=data.wordBank.filter(function(w){ return !((w&&w.cat||'').trim()); }).length;
+    if(unc) out.push({id:'cat:', name:'未分类（'+unc+' 词）'});
+  }
   for(var k in PRESET_LIBS){
     if(Object.prototype.hasOwnProperty.call(PRESET_LIBS,k)) out.push({id:'preset:'+k, name:PRESET_LIBS[k].name||k});
   }
@@ -1517,7 +1582,8 @@ function studyDefaultSrc(){
   return srcs.length ? srcs[0].id : '';
 }
 function studySourceName(id){
-  if(id==='bank') return '我的词库';
+  if(id==='bank') return '全部词库';
+  if(id && id.indexOf('cat:')===0) return id.slice(4)||'未分类';
   if(id && id.indexOf('preset:')===0){ var lib=PRESET_LIBS[id.slice(7)]; return lib ? (lib.name||id) : id; }
   return id||'';
 }
@@ -1525,7 +1591,12 @@ function studySourceName(id){
 function studyLibWords(src){
   var out=[];
   if(src==='bank'){
-    (data.wordBank||[]).forEach(function(w){ if(w && w.en) out.push({en:w.en, cn:w.cn||'', unit:''}); });
+    (data.wordBank||[]).forEach(function(w){ if(w && w.en) out.push({en:w.en, cn:w.cn||'', unit:(w.cat||'未分类')}); });
+    return out;
+  }
+  if(src && src.indexOf('cat:')===0){
+    var _c=src.slice(4);
+    (data.wordBank||[]).forEach(function(w){ if(w && w.en && (w.cat||'')===_c) out.push({en:w.en, cn:w.cn||'', unit:''}); });
     return out;
   }
   if(src && src.indexOf('preset:')===0){
